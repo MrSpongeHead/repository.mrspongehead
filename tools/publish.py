@@ -36,6 +36,13 @@ def addon_xml_from_zip(path):
         return archive.read(name).decode("utf-8"), archive
 
 
+def same_contents(first, second):
+    """Do two zips hold the same files with the same bytes (whatever their timestamps)?"""
+    with zipfile.ZipFile(first) as a, zipfile.ZipFile(second) as b:
+        names = sorted(a.namelist())
+        return names == sorted(b.namelist()) and all(a.read(n) == b.read(n) for n in names)
+
+
 def add_zip(path):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -56,10 +63,13 @@ def add_zip(path):
                      if n.startswith(addon_id + "-") and n.endswith(".zip")]
         newest = max(published, key=version_key, default=None)
         if os.path.exists(target):
-            with open(target, "rb") as old, open(path, "rb") as new:
-                if old.read() != new.read():
-                    raise SystemExit(f"{addon_id} {version} is already published with different contents: "
-                                     "raise the version number")
+            # Compare what's inside, not the zip's bytes: rebuilding the same files elsewhere changes only
+            # their timestamps. Same contents: keep the published zip as it is.
+            if not same_contents(target, path):
+                raise SystemExit(f"{addon_id} {version} is already published with different contents: "
+                                 "raise the version number")
+            print(f"{addon_id} {version} is already published with the same contents")
+            return
         elif newest and version_key(version) < version_key(newest):
             raise SystemExit(f"{addon_id} {version} is older than the published {newest}: raise the version number")
         shutil.copyfile(path, target)
@@ -85,7 +95,8 @@ def build_repository_zip():
     for old in os.listdir(ROOT):  # only the current repository zip sits at the top level
         if old.startswith(REPO_ID + "-") and old.endswith(".zip"):
             os.remove(os.path.join(ROOT, old))
-    shutil.copyfile(out, os.path.join(ROOT, os.path.basename(out)))
+    published = os.path.join(ZIPS, REPO_ID, os.path.basename(out))   # the published one, unchanged if contents are
+    shutil.copyfile(published, os.path.join(ROOT, os.path.basename(out)))
     return os.path.basename(out)
 
 
